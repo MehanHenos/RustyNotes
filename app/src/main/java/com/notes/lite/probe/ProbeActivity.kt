@@ -58,7 +58,7 @@ class ProbeActivity : Activity() {
 
     override fun dispatchKeyEvent(ev: KeyEvent): Boolean {
         add(
-            "KEY ${KeyEvent.actionToString(ev.action)} ${KeyEvent.keyCodeToString(ev.keyCode)} " +
+            "KEY ${keyActionName(ev.action)} ${KeyEvent.keyCodeToString(ev.keyCode)} " +
                 "repeat=${ev.repeatCount} src=0x${ev.source.toString(16)} t=${ev.eventTime}"
         )
         return super.dispatchKeyEvent(ev)
@@ -70,13 +70,27 @@ class ProbeActivity : Activity() {
         if (isMove && ev.buttonState == lastButtons && (++moveCounter % 40) != 0) return
         lastButtons = ev.buttonState
         add(
-            "$kind ${MotionEvent.actionToString(action)} tool=${MotionEvent.toolTypeToString(ev.getToolType(0))} " +
+            "$kind ${MotionEvent.actionToString(action)} tool=${toolName(ev.getToolType(0))} " +
                 "buttons=${ev.buttonState} actionButton=${ev.actionButton} " +
                 "p=${"%.2f".format(ev.pressure)} t=${ev.eventTime}"
         )
     }
 
     private var lastButtons = 0
+
+    private fun toolName(type: Int) = when (type) {
+        MotionEvent.TOOL_TYPE_FINGER -> "FINGER"
+        MotionEvent.TOOL_TYPE_STYLUS -> "STYLUS"
+        MotionEvent.TOOL_TYPE_ERASER -> "ERASER"
+        MotionEvent.TOOL_TYPE_MOUSE -> "MOUSE"
+        else -> "UNKNOWN($type)"
+    }
+
+    private fun keyActionName(action: Int) = when (action) {
+        KeyEvent.ACTION_DOWN -> "DOWN"
+        KeyEvent.ACTION_UP -> "UP"
+        else -> "ACTION($action)"
+    }
 
     private fun add(line: String) {
         lines.addLast(line)
