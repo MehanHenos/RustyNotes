@@ -2,11 +2,11 @@ package com.notes.lite
 
 import android.app.Activity
 import android.os.Bundle
-import android.view.View
+import com.notes.lite.ui.InkView
 
 class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(View(this))
+        setContentView(InkView(this))
     }
 }

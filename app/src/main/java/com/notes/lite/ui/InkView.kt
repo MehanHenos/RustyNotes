@@ -1,0 +1,294 @@
+package com.notes.lite.ui
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.os.SystemClock
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import com.notes.lite.model.Point
+import com.notes.lite.model.Stroke
+
+/**
+ * Pen canvas. Committed strokes live in an offscreen bitmap; the view redraws only when
+ * pen or finger input arrives, and invalidates just the rectangle that changed.
+ */
+class InkView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null
+) : View(context, attrs) {
+
+    var onStrokeFinished: ((Stroke) -> Unit)? = null
+    val filter = InputFilter()
+    var backgroundColorArgb: Int = Color.WHITE
+
+    private var strokeList = ArrayList<Stroke>()
+    var strokes: List<Stroke>
+        get() = strokeList
+        set(value) {
+            strokeList = ArrayList(value)
+            renderAll()
+            invalidate()
+        }
+
+    private var brushColor = Color.BLACK
+    private var brushWidth = 4f
+
+    private var bitmap: Bitmap? = null
+    private var bitmapCanvas: Canvas? = null
+    private val viewMatrix = Matrix()   // page -> screen
+    private val inverse = Matrix()      // screen -> page
+    private val gesture = Matrix()      // temporary screen -> screen change while fingers move
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    private var current: ArrayList<Point>? = null
+    private var penPointerId = -1
+    private var penDown = false
+    private var hoverPen = false
+    private var lastPenSeen = 0L
+
+    private var lastX = 0f
+    private var lastY = 0f
+    private var prevFocusX = 0f
+    private var prevFocusY = 0f
+    private val scaleDetector = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(d: ScaleGestureDetector): Boolean {
+                prevFocusX = d.focusX
+                prevFocusY = d.focusY
+                return true
+            }
+
+            override fun onScale(d: ScaleGestureDetector): Boolean {
+                gesture.postScale(d.scaleFactor, d.scaleFactor, d.focusX, d.focusY)
+                gesture.postTranslate(d.focusX - prevFocusX, d.focusY - prevFocusY)
+                prevFocusX = d.focusX
+                prevFocusY = d.focusY
+                invalidate()
+                return true
+            }
+        }
+    )
+
+    fun setBrush(colorArgb: Int, width: Float) {
+        brushColor = colorArgb
+        brushWidth = width
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        if (w <= 0 || h <= 0) return
+        bitmap?.recycle()
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bitmap = b
+        bitmapCanvas = Canvas(b)
+        renderAll()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawColor(backgroundColorArgb)
+        val b = bitmap ?: return
+        canvas.save()
+        canvas.concat(gesture)
+        canvas.drawBitmap(b, 0f, 0f, bitmapPaint)
+        canvas.restore()
+    }
+
+    override fun onHoverEvent(event: MotionEvent): Boolean {
+        val tool = event.getToolType(0)
+        if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
+            hoverPen = event.actionMasked != MotionEvent.ACTION_HOVER_EXIT
+            lastPenSeen = SystemClock.uptimeMillis()
+        }
+        return true
+    }
+
+    private fun penNear(): Boolean =
+        penDown || hoverPen || SystemClock.uptimeMillis() - lastPenSeen < PEN_GRACE_MS
+
+    private fun isPenTool(tool: Int) =
+        tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            cancelStroke()
+            commitGesture()
+            penDown = false
+            return true
+        }
+        var penIndex = -1
+        for (i in 0 until ev.pointerCount) {
+            if (isPenTool(ev.getToolType(i))) {
+                penIndex = i
+                break
+            }
+        }
+        val actionTool = ev.getToolType(ev.actionIndex)
+        val isPenEvent = penIndex >= 0 &&
+            (ev.actionMasked == MotionEvent.ACTION_MOVE || isPenTool(actionTool))
+        val source = when {
+            isPenEvent && ev.getToolType(penIndex) == MotionEvent.TOOL_TYPE_ERASER -> Source.ERASER_END
+            isPenEvent -> Source.PEN
+            else -> Source.FINGER
+        }
+        if (isPenEvent) {
+            lastPenSeen = SystemClock.uptimeMillis()
+            penDown = ev.actionMasked != MotionEvent.ACTION_UP
+        }
+        when (filter.accept(source, penNear())) {
+            Action.DRAW -> handleDraw(ev, penIndex)
+            Action.NAVIGATE -> handleNavigate(ev)
+            Action.IGNORE -> Unit
+        }
+        return true
+    }
+
+    private fun handleDraw(ev: MotionEvent, penIndex: Int) {
+        if (penIndex < 0) return
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                penPointerId = ev.getPointerId(penIndex)
+                current = arrayListOf(toPage(ev.getX(penIndex), ev.getY(penIndex), ev.getPressure(penIndex)))
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val cur = current ?: return
+                val idx = ev.findPointerIndex(penPointerId)
+                if (idx < 0) return
+                for (h in 0 until ev.historySize) {
+                    addPoint(cur, toPage(ev.getHistoricalX(idx, h), ev.getHistoricalY(idx, h), ev.getHistoricalPressure(idx, h)))
+                }
+                addPoint(cur, toPage(ev.getX(idx), ev.getY(idx), ev.getPressure(idx)))
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val cur = current ?: return
+                val idx = ev.findPointerIndex(penPointerId)
+                if (idx >= 0) addPoint(cur, toPage(ev.getX(idx), ev.getY(idx), ev.getPressure(idx)))
+                if (cur.size == 1) drawSegment(cur[0], cur[0], brushWidth)
+                val stroke = Stroke(brushColor, brushWidth, cur.toList())
+                current = null
+                strokeList.add(stroke)
+                onStrokeFinished?.invoke(stroke)
+            }
+        }
+    }
+
+    private fun addPoint(list: ArrayList<Point>, p: Point) {
+        val prev = list.last()
+        list.add(p)
+        drawSegment(prev, p, brushWidth)
+    }
+
+    private fun cancelStroke() {
+        if (current != null) {
+            current = null
+            renderAll()
+            invalidate()
+        }
+    }
+
+    private fun toPage(x: Float, y: Float, pressure: Float): Point {
+        val pts = floatArrayOf(x, y)
+        inverse.mapPoints(pts)
+        return Point(pts[0], pts[1], pressure)
+    }
+
+    private fun widthFor(base: Float, a: Point, b: Point): Float {
+        val p = ((a.pressure + b.pressure) / 2f).coerceIn(0f, 1f)
+        return base * (0.4f + 0.8f * p)
+    }
+
+    /** Draws one segment into the bitmap and invalidates only its screen rectangle. */
+    private fun drawSegment(a: Point, b: Point, baseWidth: Float) {
+        val c = bitmapCanvas ?: return
+        strokePaint.color = brushColor
+        strokePaint.strokeWidth = widthFor(baseWidth, a, b)
+        c.save()
+        c.concat(viewMatrix)
+        c.drawLine(a.x, a.y, b.x, b.y, strokePaint)
+        c.restore()
+        val pts = floatArrayOf(a.x, a.y, b.x, b.y)
+        viewMatrix.mapPoints(pts)
+        val scale = viewScale()
+        val pad = (strokePaint.strokeWidth * scale).toInt() + 2
+        invalidate(
+            minOf(pts[0], pts[2]).toInt() - pad,
+            minOf(pts[1], pts[3]).toInt() - pad,
+            maxOf(pts[0], pts[2]).toInt() + pad,
+            maxOf(pts[1], pts[3]).toInt() + pad
+        )
+    }
+
+    private fun viewScale(): Float {
+        val v = FloatArray(9)
+        viewMatrix.getValues(v)
+        return v[Matrix.MSCALE_X]
+    }
+
+    private fun renderAll() {
+        val c = bitmapCanvas ?: return
+        c.drawColor(backgroundColorArgb)
+        c.save()
+        c.concat(viewMatrix)
+        for (s in strokeList) drawStrokeInto(c, s)
+        c.restore()
+        viewMatrix.invert(inverse)
+    }
+
+    private fun drawStrokeInto(c: Canvas, s: Stroke) {
+        strokePaint.color = s.colorArgb
+        val pts = s.points
+        if (pts.size == 1) {
+            strokePaint.strokeWidth = s.width
+            c.drawPoint(pts[0].x, pts[0].y, strokePaint)
+            return
+        }
+        for (i in 1 until pts.size) {
+            strokePaint.strokeWidth = widthFor(s.width, pts[i - 1], pts[i])
+            c.drawLine(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, strokePaint)
+        }
+    }
+
+    private fun handleNavigate(ev: MotionEvent) {
+        scaleDetector.onTouchEvent(ev)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                lastX = ev.x
+                lastY = ev.y
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                val skip = if (ev.actionMasked == MotionEvent.ACTION_POINTER_UP) ev.actionIndex else -1
+                val keep = if (skip == 0) 1 else 0
+                lastX = ev.getX(keep)
+                lastY = ev.getY(keep)
+            }
+            MotionEvent.ACTION_MOVE -> if (ev.pointerCount == 1 && !scaleDetector.isInProgress) {
+                gesture.postTranslate(ev.x - lastX, ev.y - lastY)
+                lastX = ev.x
+                lastY = ev.y
+                invalidate()
+            }
+            MotionEvent.ACTION_UP -> commitGesture()
+        }
+    }
+
+    private fun commitGesture() {
+        if (gesture.isIdentity) return
+        viewMatrix.postConcat(gesture)
+        gesture.reset()
+        renderAll()
+        invalidate()
+    }
+
+    private companion object {
+        const val PEN_GRACE_MS = 600L
+    }
+}
