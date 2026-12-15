@@ -13,6 +13,7 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import com.notes.lite.model.Point
 import com.notes.lite.model.Stroke
+import com.notes.lite.tools.strokeHit
 
 /**
  * Pen canvas. Committed strokes live in an offscreen bitmap; the view redraws only when
@@ -26,6 +27,9 @@ class InkView @JvmOverloads constructor(
     var onStrokeFinished: ((Stroke) -> Unit)? = null
     val filter = InputFilter()
     var backgroundColorArgb: Int = Color.WHITE
+    var eraseMode: Boolean = false
+    var onStrokeErased: ((Int, Stroke) -> Unit)? = null
+    private var eraserPointerId = -1
 
     private var strokeList = ArrayList<Stroke>()
     var strokes: List<Stroke>
@@ -145,7 +149,8 @@ class InkView @JvmOverloads constructor(
             penDown = ev.actionMasked != MotionEvent.ACTION_UP
         }
         when (filter.accept(source, penNear())) {
-            Action.DRAW -> handleDraw(ev, penIndex)
+            Action.DRAW ->
+                if (eraseMode || source == Source.ERASER_END) handleErase(ev, penIndex) else handleDraw(ev, penIndex)
             Action.NAVIGATE -> handleNavigate(ev)
             Action.IGNORE -> Unit
         }
@@ -178,6 +183,41 @@ class InkView @JvmOverloads constructor(
                 strokeList.add(stroke)
                 onStrokeFinished?.invoke(stroke)
             }
+        }
+    }
+
+    private fun handleErase(ev: MotionEvent, penIndex: Int) {
+        if (penIndex < 0) return
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                eraserPointerId = ev.getPointerId(penIndex)
+                eraseAt(toPage(ev.getX(penIndex), ev.getY(penIndex), 1f))
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val idx = ev.findPointerIndex(eraserPointerId)
+                if (idx < 0) return
+                for (h in 0 until ev.historySize) {
+                    eraseAt(toPage(ev.getHistoricalX(idx, h), ev.getHistoricalY(idx, h), 1f))
+                }
+                eraseAt(toPage(ev.getX(idx), ev.getY(idx), 1f))
+            }
+        }
+    }
+
+    private fun eraseAt(p: Point) {
+        val radius = ERASER_RADIUS_PX / viewScale()
+        var erased = false
+        for (i in strokeList.indices.reversed()) {
+            val s = strokeList[i]
+            if (strokeHit(s, p.x, p.y, radius)) {
+                strokeList.removeAt(i)
+                onStrokeErased?.invoke(i, s)
+                erased = true
+            }
+        }
+        if (erased) {
+            renderAll()
+            invalidate()
         }
     }
 
@@ -290,5 +330,6 @@ class InkView @JvmOverloads constructor(
 
     private companion object {
         const val PEN_GRACE_MS = 600L
+        const val ERASER_RADIUS_PX = 14f
     }
 }
