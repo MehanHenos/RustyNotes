@@ -17,7 +17,8 @@ class ToolbarView(
     private val state: ToolState,
     private val onChange: () -> Unit,
     onUndo: () -> Unit,
-    onRedo: () -> Unit
+    onRedo: () -> Unit,
+    onSettings: () -> Unit
 ) : LinearLayout(context) {
 
     private val swatches = LinearLayout(context)
@@ -45,6 +46,7 @@ class ToolbarView(
                 refresh()
             }
         })
+        addView(button("Settings") { onSettings() })
         addView(SeekBar(context).apply {
             max = 23
             progress = state.width.toInt() - 1

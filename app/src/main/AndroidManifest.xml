@@ -13,6 +13,10 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".ui.SettingsActivity"
+            android:exported="false"
+            android:label="Settings" />
+        <activity
             android:name=".probe.ProbeActivity"
             android:exported="true"
             android:label="Pen Probe">

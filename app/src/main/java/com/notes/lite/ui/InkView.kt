@@ -13,6 +13,8 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import com.notes.lite.model.Point
 import com.notes.lite.model.Stroke
+import com.notes.lite.pen.ButtonAction
+import com.notes.lite.pen.ButtonMapper
 import com.notes.lite.tools.strokeHit
 
 /**
@@ -28,6 +30,9 @@ class InkView @JvmOverloads constructor(
     val filter = InputFilter()
     var backgroundColorArgb: Int = Color.WHITE
     var eraseMode: Boolean = false
+    var buttonMapper: ButtonMapper? = null
+    var onButtonAction: ((ButtonAction) -> Unit)? = null
+    private var lastButtons = 0
     var onStrokeErased: ((Int, Stroke) -> Unit)? = null
     private var eraserPointerId = -1
 
@@ -112,8 +117,16 @@ class InkView @JvmOverloads constructor(
         if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
             hoverPen = event.actionMasked != MotionEvent.ACTION_HOVER_EXIT
             lastPenSeen = SystemClock.uptimeMillis()
+            trackButtons(event)
         }
         return true
+    }
+
+    private fun trackButtons(ev: MotionEvent) {
+        val before = lastButtons
+        lastButtons = ev.buttonState
+        val mapper = buttonMapper ?: return
+        for (action in mapper.onButtonsChanged(before, lastButtons)) onButtonAction?.invoke(action)
     }
 
     private fun penNear(): Boolean =
@@ -147,6 +160,7 @@ class InkView @JvmOverloads constructor(
         if (isPenEvent) {
             lastPenSeen = SystemClock.uptimeMillis()
             penDown = ev.actionMasked != MotionEvent.ACTION_UP
+            trackButtons(ev)
         }
         when (filter.accept(source, penNear())) {
             Action.DRAW ->
