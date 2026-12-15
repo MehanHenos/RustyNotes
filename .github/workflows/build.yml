@@ -1,0 +1,40 @@
+name: build
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test and assemble
+        run: |
+          set -o pipefail
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug --no-daemon --console=plain 2>&1 | tee build.log
+      - name: Report
+        if: always()
+        run: |
+          t=0; f=0
+          for x in app/build/test-results/testDebugUnitTest/*.xml; do
+            [ -f "$x" ] || continue
+            n=$(grep -o ' tests="[0-9]*"' "$x" | head -1 | grep -o '[0-9]*')
+            b=$(grep -o ' failures="[0-9]*"' "$x" | head -1 | grep -o '[0-9]*')
+            e=$(grep -o ' errors="[0-9]*"' "$x" | head -1 | grep -o '[0-9]*')
+            t=$((t+n)); f=$((f+b+e))
+          done
+          echo "::notice title=tests::tests=$t failures=$f"
+          grep -E '^e: |FAILED|AssertionError|Unresolved|error:|What went wrong' -A1 build.log | head -40 | sed 's/^/::error::/' || true
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
