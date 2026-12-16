@@ -18,7 +18,9 @@ class ToolbarView(
     private val onChange: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    onNotes: () -> Unit,
+    onNewNote: () -> Unit
 ) : LinearLayout(context) {
 
     private val swatches = LinearLayout(context)
@@ -28,6 +30,8 @@ class ToolbarView(
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(12), dp(4), dp(12), dp(4))
+        addView(button("Notes") { onNotes() })
+        addView(button("New") { onNewNote() })
         addView(button("Undo") { onUndo() })
         addView(button("Redo") { onRedo() })
         eraserButton = button("Eraser") {
