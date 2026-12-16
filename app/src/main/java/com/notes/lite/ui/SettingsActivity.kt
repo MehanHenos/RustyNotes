@@ -25,6 +25,13 @@ class SettingsActivity : Activity() {
         root.addView(actionRow("Primary button", settings.primary) { settings.primary = it })
         root.addView(actionRow("Secondary button", settings.secondary) { settings.secondary = it })
         root.addView(Switch(this).apply {
+            text = "Dark theme"
+            isChecked = settings.theme == AppTheme.DARK
+            setOnCheckedChangeListener { _, checked ->
+                settings.theme = if (checked) AppTheme.DARK else AppTheme.PAPER
+            }
+        })
+        root.addView(Switch(this).apply {
             text = "Finger input (scroll and zoom)"
             isChecked = settings.fingersEnabled
             setOnCheckedChangeListener { _, checked -> settings.fingersEnabled = checked }
@@ -33,7 +40,10 @@ class SettingsActivity : Activity() {
             text = "The Focus button is left alone. If a pen button does nothing here, " +
                 "Xiaomi may be using it for itself; the Pen Probe app shows what reaches apps."
         })
-        setContentView(ScrollView(this).apply { addView(root) })
+        setContentView(ScrollView(this).apply {
+            addView(root)
+            padForSystemBars()
+        })
     }
 
     private fun label(a: ButtonAction) = when (a) {

@@ -6,11 +6,13 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.RectF
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import com.notes.lite.model.PageStyle
 import com.notes.lite.model.Point
 import com.notes.lite.model.Stroke
 import com.notes.lite.pen.ButtonAction
@@ -18,8 +20,8 @@ import com.notes.lite.pen.ButtonMapper
 import com.notes.lite.tools.strokeHit
 
 /**
- * Pen canvas. Committed strokes live in an offscreen bitmap; the view redraws only when
- * pen or finger input arrives, and invalidates just the rectangle that changed.
+ * Pen canvas. Committed strokes and the page lines live in an offscreen bitmap; the view redraws
+ * only when pen or finger input arrives, and invalidates just the rectangle that changed.
  */
 class InkView @JvmOverloads constructor(
     context: Context,
@@ -27,14 +29,28 @@ class InkView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     var onStrokeFinished: ((Stroke) -> Unit)? = null
-    val filter = InputFilter()
-    var backgroundColorArgb: Int = Color.WHITE
-    var eraseMode: Boolean = false
+    var onStrokeErased: ((Int, Stroke) -> Unit)? = null
     var buttonMapper: ButtonMapper? = null
     var onButtonAction: ((ButtonAction) -> Unit)? = null
-    private var lastButtons = 0
-    var onStrokeErased: ((Int, Stroke) -> Unit)? = null
-    private var eraserPointerId = -1
+    val filter = InputFilter()
+    var eraseMode: Boolean = false
+    var eraserRadiusPx: Float = 14f
+
+    var theme: AppTheme = AppTheme.PAPER
+        set(value) {
+            if (field == value) return
+            field = value
+            renderAll()
+            invalidate()
+        }
+
+    var pageStyle: PageStyle = PageStyle.BLANK
+        set(value) {
+            if (field == value) return
+            field = value
+            renderAll()
+            invalidate()
+        }
 
     private var strokeList = ArrayList<Stroke>()
     var strokes: List<Stroke>
@@ -53,17 +69,22 @@ class InkView @JvmOverloads constructor(
     private val viewMatrix = Matrix()   // page -> screen
     private val inverse = Matrix()      // screen -> page
     private val gesture = Matrix()      // temporary screen -> screen change while fingers move
+    private val matrixValues = FloatArray(9)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
+    private val linePaint = Paint().apply { style = Paint.Style.STROKE }
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val visibleRect = RectF()
 
     private var current: ArrayList<Point>? = null
     private var penPointerId = -1
+    private var eraserPointerId = -1
     private var penDown = false
     private var hoverPen = false
     private var lastPenSeen = 0L
+    private var lastButtons = 0
 
     private var lastX = 0f
     private var lastY = 0f
@@ -79,7 +100,9 @@ class InkView @JvmOverloads constructor(
             }
 
             override fun onScale(d: ScaleGestureDetector): Boolean {
-                gesture.postScale(d.scaleFactor, d.scaleFactor, d.focusX, d.focusY)
+                val total = scaleOf(viewMatrix) * scaleOf(gesture)
+                val factor = (total * d.scaleFactor).coerceIn(MIN_ZOOM, MAX_ZOOM) / total
+                gesture.postScale(factor, factor, d.focusX, d.focusY)
                 gesture.postTranslate(d.focusX - prevFocusX, d.focusY - prevFocusY)
                 prevFocusX = d.focusX
                 prevFocusY = d.focusY
@@ -104,7 +127,7 @@ class InkView @JvmOverloads constructor(
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(backgroundColorArgb)
+        canvas.drawColor(colorsFor(theme).background)
         val b = bitmap ?: return
         canvas.save()
         canvas.concat(gesture)
@@ -114,7 +137,7 @@ class InkView @JvmOverloads constructor(
 
     override fun onHoverEvent(event: MotionEvent): Boolean {
         val tool = event.getToolType(0)
-        if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
+        if (isPenTool(tool)) {
             hoverPen = event.actionMasked != MotionEvent.ACTION_HOVER_EXIT
             lastPenSeen = SystemClock.uptimeMillis()
             trackButtons(event)
@@ -219,7 +242,7 @@ class InkView @JvmOverloads constructor(
     }
 
     private fun eraseAt(p: Point) {
-        val radius = ERASER_RADIUS_PX / viewScale()
+        val radius = eraserRadiusPx / scaleOf(viewMatrix)
         var erased = false
         for (i in strokeList.indices.reversed()) {
             val s = strokeList[i]
@@ -263,7 +286,7 @@ class InkView @JvmOverloads constructor(
     /** Draws one segment into the bitmap and invalidates only its screen rectangle. */
     private fun drawSegment(a: Point, b: Point, baseWidth: Float) {
         val c = bitmapCanvas ?: return
-        strokePaint.color = brushColor
+        strokePaint.color = displayColor(theme, brushColor)
         strokePaint.strokeWidth = widthFor(baseWidth, a, b)
         c.save()
         c.concat(viewMatrix)
@@ -271,8 +294,7 @@ class InkView @JvmOverloads constructor(
         c.restore()
         val pts = floatArrayOf(a.x, a.y, b.x, b.y)
         viewMatrix.mapPoints(pts)
-        val scale = viewScale()
-        val pad = (strokePaint.strokeWidth * scale).toInt() + 2
+        val pad = (strokePaint.strokeWidth * scaleOf(viewMatrix)).toInt() + 2
         invalidate(
             minOf(pts[0], pts[2]).toInt() - pad,
             minOf(pts[1], pts[3]).toInt() - pad,
@@ -281,24 +303,40 @@ class InkView @JvmOverloads constructor(
         )
     }
 
-    private fun viewScale(): Float {
-        val v = FloatArray(9)
-        viewMatrix.getValues(v)
-        return v[Matrix.MSCALE_X]
+    private fun scaleOf(m: Matrix): Float {
+        m.getValues(matrixValues)
+        return matrixValues[Matrix.MSCALE_X]
     }
 
     private fun renderAll() {
+        viewMatrix.invert(inverse)
         val c = bitmapCanvas ?: return
-        c.drawColor(backgroundColorArgb)
+        val colors = colorsFor(theme)
+        c.drawColor(colors.background)
         c.save()
         c.concat(viewMatrix)
+        drawPageLines(c, colors.line)
         for (s in strokeList) drawStrokeInto(c, s)
         c.restore()
-        viewMatrix.invert(inverse)
+    }
+
+    /** Draws the visible part of the lined or grid page, in page coordinates. */
+    private fun drawPageLines(c: Canvas, lineColor: Int) {
+        if (pageStyle == PageStyle.BLANK) return
+        visibleRect.set(0f, 0f, width.toFloat(), height.toFloat())
+        inverse.mapRect(visibleRect)
+        linePaint.color = lineColor
+        linePaint.strokeWidth = LINE_PX / scaleOf(viewMatrix)
+        for (y in horizontalLines(pageStyle, visibleRect.top, visibleRect.bottom, PAGE_SPACING)) {
+            c.drawLine(visibleRect.left, y, visibleRect.right, y, linePaint)
+        }
+        for (x in verticalLines(pageStyle, visibleRect.left, visibleRect.right, PAGE_SPACING)) {
+            c.drawLine(x, visibleRect.top, x, visibleRect.bottom, linePaint)
+        }
     }
 
     private fun drawStrokeInto(c: Canvas, s: Stroke) {
-        strokePaint.color = s.colorArgb
+        strokePaint.color = displayColor(theme, s.colorArgb)
         val pts = s.points
         if (pts.size == 1) {
             strokePaint.strokeWidth = s.width
@@ -344,6 +382,9 @@ class InkView @JvmOverloads constructor(
 
     private companion object {
         const val PEN_GRACE_MS = 600L
-        const val ERASER_RADIUS_PX = 14f
+        const val PAGE_SPACING = 48f
+        const val LINE_PX = 1.5f
+        const val MIN_ZOOM = 0.25f
+        const val MAX_ZOOM = 5f
     }
 }

@@ -14,10 +14,8 @@ import android.widget.ListView
 import com.notes.lite.MainActivity
 import com.notes.lite.storage.NoteId
 import com.notes.lite.storage.NoteRepository
+import com.notes.lite.storage.newNoteTitle
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /** Folders, notes inside a folder, and title search. */
 class NoteListActivity : Activity() {
@@ -59,6 +57,7 @@ class NoteListActivity : Activity() {
         root.addView(bar)
         root.addView(search)
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.padForSystemBars(extra = 32)
         setContentView(root)
         refresh()
     }
@@ -100,8 +99,7 @@ class NoteListActivity : Activity() {
     }
 
     private fun newNote() {
-        val title = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
-        open(repo.createNote(folder ?: "General", title))
+        open(repo.createNote(folder ?: "General", newNoteTitle()))
     }
 
     private fun newFolder() {

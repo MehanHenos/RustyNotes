@@ -1,6 +1,7 @@
 package com.notes.lite.pen
 
 import android.content.Context
+import com.notes.lite.ui.AppTheme
 
 /** Saved settings: which action each pen button does, and whether fingers may scroll/zoom. */
 class PenSettings(context: Context) {
@@ -13,6 +14,11 @@ class PenSettings(context: Context) {
     var secondary: ButtonAction
         get() = read("secondary", ButtonAction.UNDO)
         set(v) = prefs.edit().putString("secondary", v.name).apply()
+
+    var theme: AppTheme
+        get() = prefs.getString("theme", null)
+            ?.let { name -> AppTheme.values().firstOrNull { it.name == name } } ?: AppTheme.PAPER
+        set(v) = prefs.edit().putString("theme", v.name).apply()
 
     var fingersEnabled: Boolean
         get() = prefs.getBoolean("fingers", true)

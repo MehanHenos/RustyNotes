@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.notes.lite.ui.padForSystemBars
 
 /**
  * Diagnostic screen: shows one line per pen/touch/key event so we can see what the
@@ -43,6 +44,7 @@ class ProbeActivity : Activity() {
         scroll = ScrollView(this).apply { addView(logView) }
         root.addView(bar)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.padForSystemBars()
         setContentView(root)
     }
 

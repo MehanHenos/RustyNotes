@@ -14,6 +14,8 @@ import com.notes.lite.storage.Autosaver
 import com.notes.lite.storage.HandlerScheduler
 import com.notes.lite.storage.NoteId
 import com.notes.lite.storage.NoteRepository
+import com.notes.lite.storage.newNoteTitle
+import com.notes.lite.tools.PrefsStore
 import com.notes.lite.tools.ToolMode
 import com.notes.lite.tools.ToolState
 import com.notes.lite.tools.UndoStack
@@ -21,18 +23,18 @@ import com.notes.lite.ui.InkView
 import com.notes.lite.ui.NoteListActivity
 import com.notes.lite.ui.SettingsActivity
 import com.notes.lite.ui.ToolbarView
+import com.notes.lite.ui.colorsFor
+import com.notes.lite.ui.padForSystemBars
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class MainActivity : Activity() {
-    private val tools = ToolState()
     private val undo = UndoStack()
     private val mapper = ButtonMapper()
     private val repo by lazy { NoteRepository(File(filesDir, "notes")) }
     private val autosaver = Autosaver(HandlerScheduler()) { saveCurrent() }
+    private lateinit var tools: ToolState
     private lateinit var settings: PenSettings
+    private lateinit var root: LinearLayout
     private lateinit var ink: InkView
     private lateinit var toolbar: ToolbarView
 
@@ -43,6 +45,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = PenSettings(this)
+        tools = ToolState(store = PrefsStore(this))
         ink = InkView(this)
         ink.onStrokeFinished = { undo.add(it); autosaver.onChanged() }
         ink.onStrokeErased = { index, _ -> undo.erase(index); autosaver.onChanged() }
@@ -50,10 +53,11 @@ class MainActivity : Activity() {
         ink.onButtonAction = ::runAction
         toolbar = ToolbarView(
             this, tools, ::applyTool, ::undoAction, ::redoAction,
-            ::openSettings, ::openNoteList, ::newNote
+            ::openSettings, ::openNoteList, ::newNote, ::cyclePageStyle
         )
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.padForSystemBars()
         root.addView(toolbar)
         root.addView(ink, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
@@ -73,6 +77,10 @@ class MainActivity : Activity() {
         mapper.primary = settings.primary
         mapper.secondary = settings.secondary
         ink.filter.fingersEnabled = settings.fingersEnabled
+        val theme = settings.theme
+        ink.theme = theme
+        toolbar.theme = theme
+        root.setBackgroundColor(colorsFor(theme).background)
     }
 
     override fun onPause() {
@@ -82,31 +90,30 @@ class MainActivity : Activity() {
 
     private fun openInitialNote(from: Intent?) {
         val requested = from?.getStringExtra(EXTRA_NOTE)?.let { NoteId(it) }
-        val id = requested ?: repo.lastOpened() ?: createDefaultNote()
-        openNote(id)
+        from?.removeExtra(EXTRA_NOTE)
+        openNote(requested ?: repo.lastOpened() ?: createDefaultNote())
     }
 
-    private fun createDefaultNote(): NoteId {
-        val title = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
-        return repo.createNote(currentId?.let { repo.folderOf(it) } ?: "General", title)
-    }
+    private fun createDefaultNote(): NoteId =
+        repo.createNote(currentId?.let { repo.folderOf(it) } ?: "General", newNoteTitle())
 
-    private fun openNote(id: NoteId) {
+    private fun openNote(requested: NoteId) {
+        var id = requested
         val note = try {
             repo.load(id)
         } catch (e: Exception) {
             Toast.makeText(this, "Couldn't open that note, starting a new one", Toast.LENGTH_LONG).show()
-            val fresh = createDefaultNote()
-            currentId = fresh
-            repo.load(fresh)
+            id = createDefaultNote()
+            repo.load(id)
         }
-        val finalId = currentId?.takeIf { it != id && note.strokes.isEmpty() && !repo.fileOf(id).isFile } ?: id
-        currentId = if (repo.fileOf(id).isFile) id else finalId
+        currentId = id
         currentTitle = note.title
         currentStyle = note.pageStyle
         undo.load(note.strokes)
+        ink.pageStyle = note.pageStyle
+        toolbar.pageStyle = note.pageStyle
         ink.strokes = note.strokes
-        currentId?.let { repo.markOpened(it) }
+        repo.markOpened(id)
     }
 
     private fun saveCurrent() {
@@ -124,23 +131,29 @@ class MainActivity : Activity() {
         startActivity(Intent(this, NoteListActivity::class.java))
     }
 
+    private fun cyclePageStyle() {
+        val styles = PageStyle.values()
+        currentStyle = styles[(currentStyle.ordinal + 1) % styles.size]
+        ink.pageStyle = currentStyle
+        toolbar.pageStyle = currentStyle
+        autosaver.onChanged()
+    }
+
     private fun runAction(action: ButtonAction) {
         when (action) {
             ButtonAction.ERASER -> tools.mode = if (tools.mode == ToolMode.ERASER) ToolMode.PEN else ToolMode.ERASER
             ButtonAction.PEN -> tools.mode = ToolMode.PEN
             ButtonAction.UNDO -> undoAction()
             ButtonAction.REDO -> redoAction()
-            ButtonAction.NEXT_COLOR -> {
-                tools.mode = ToolMode.PEN
-                tools.nextFavorite()
-            }
+            ButtonAction.NEXT_COLOR -> tools.nextFavorite()
         }
         applyTool()
         toolbar.refresh()
     }
 
     private fun applyTool() {
-        ink.setBrush(tools.colorArgb, tools.width)
+        ink.setBrush(tools.penColor, tools.penWidth)
+        ink.eraserRadiusPx = tools.eraserWidth
         ink.eraseMode = tools.mode == ToolMode.ERASER
     }
 
