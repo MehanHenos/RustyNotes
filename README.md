@@ -24,18 +24,20 @@ every pen event. Open it, press each pen button while hovering and touching, tap
 Xiaomi may use the buttons for itself (Primary opens Mi Canvas, Secondary takes a screenshot), so the
 log tells us which presses actually reach an app.
 
-## Releasing a signed APK
-A pushed tag such as `v1.0.0` builds a signed APK and attaches it to a GitHub Release.
-One-time setup:
-1. Make a key (keep a backup of the file and passwords; losing it means future updates will not install
-   over the old app):
-   `keytool -genkeypair -v -keystore release.jks -alias notes -keyalg RSA -keysize 2048 -validity 10000`
-2. In the repository go to Settings, Secrets and variables, Actions, and add:
-   `KEYSTORE_BASE64` (output of `base64 -w0 release.jks`), `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
-3. `git tag v1.0.0 && git push origin v1.0.0`.
+## Getting the APK from a GitHub Release
+Create a release on GitHub (Releases, Draft a new release, pick or type a tag such as `v1.0`,
+Publish). A few minutes later the workflow attaches `NotesLite-<tag>.apk` to that release, ready to
+download from the release page, no login zip needed.
 
-A release-signed APK has a different signature than the debug one, so switching between them needs an
-uninstall (and loses notes). Pick one for daily use.
+- For a release that already exists (for example one made before this workflow): Actions tab, the
+  **build** workflow, Run workflow, type the tag.
+- With no signing secrets the APK is signed with the committed debug key, so it installs over the
+  debug builds and keeps your notes. This is the default.
+- Optional proper signing: make a key (`keytool -genkeypair -v -keystore release.jks -alias notes
+  -keyalg RSA -keysize 2048 -validity 10000`, keep a backup) and add the repository secrets
+  `KEYSTORE_BASE64` (`base64 -w0 release.jks`), `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+  Releases are then signed with it. That signature differs from the debug one, so switching means
+  an uninstall, which deletes notes. Choose one before relying on the app.
 
 ## Layout
 `app/src/main/java/com/notes/lite`: `model` (strokes, file format), `tools` (pen state, undo, eraser),
