@@ -3,6 +3,7 @@ package com.notes.lite
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import android.widget.LinearLayout
 import android.widget.Toast
 import com.notes.lite.model.Note
@@ -81,6 +82,15 @@ class MainActivity : Activity() {
         ink.theme = theme
         toolbar.theme = theme
         root.setBackgroundColor(colorsFor(theme).background)
+    }
+
+    /** The Focus Pen sends its buttons as Page Down / Page Up key presses. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!mapper.isPenKey(event.keyCode)) return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            mapper.onKeyDown(event.keyCode, event.repeatCount)?.let { runAction(it) }
+        }
+        return true
     }
 
     override fun onPause() {

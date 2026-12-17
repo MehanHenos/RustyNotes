@@ -22,8 +22,8 @@ class SettingsActivity : Activity() {
             setPadding(48, 48, 48, 48)
         }
         root.addView(TextView(this).apply { text = "Pen buttons"; textSize = 20f })
-        root.addView(actionRow("Primary button", settings.primary) { settings.primary = it })
-        root.addView(actionRow("Secondary button", settings.secondary) { settings.secondary = it })
+        root.addView(actionRow("Pen button A (sends Page Down)", settings.primary) { settings.primary = it })
+        root.addView(actionRow("Pen button B (sends Page Up)", settings.secondary) { settings.secondary = it })
         root.addView(Switch(this).apply {
             text = "Dark theme"
             isChecked = settings.theme == AppTheme.DARK
@@ -37,8 +37,9 @@ class SettingsActivity : Activity() {
             setOnCheckedChangeListener { _, checked -> settings.fingersEnabled = checked }
         })
         root.addView(TextView(this).apply {
-            text = "The Focus button is left alone. If a pen button does nothing here, " +
-                "Xiaomi may be using it for itself; the Pen Probe app shows what reaches apps."
+            text = "The Xiaomi Focus Pen reports its buttons as Page Down and Page Up key presses. " +
+                "Press a pen button to see which action it triggers, and swap them here if needed. " +
+                "Page Up / Page Down keys on a keyboard trigger the same actions."
         })
         setContentView(ScrollView(this).apply {
             addView(root)

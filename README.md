@@ -6,8 +6,9 @@ battery. Plain Kotlin, no cloud, no network permission. Notes are saved on the t
 ## What it does
 - Pen draws, fingers scroll and zoom (and can be switched off in Settings). Palm rests are ignored.
 - Pen, eraser (removes whole strokes), undo and redo, favorite colors, a color picker, pen size.
-- The pen's Primary and Secondary buttons trigger actions you choose in Settings
-  (default: Primary = eraser on/off, Secondary = undo). The Focus button is left alone.
+- The two pen buttons trigger actions you choose in Settings. The Xiaomi Focus Pen sends them as
+  Page Down (button A, default: eraser on/off) and Page Up (button B, default: undo) key presses,
+  found with the Pen Probe; pens that report stylus buttons instead work too.
 - Opens straight to your last note, autosaves a few seconds after you stop writing and when you leave.
 - Folders and title search. Blank, lined or grid pages. Paper and dark themes.
 
@@ -21,8 +22,7 @@ battery. Plain Kotlin, no cloud, no network permission. Notes are saved on the t
 
 The install has two icons: **Notes Lite** (the app) and **Pen Probe**, a diagnostic screen that logs
 every pen event. Open it, press each pen button while hovering and touching, tap "Copy log".
-Xiaomi may use the buttons for itself (Primary opens Mi Canvas, Secondary takes a screenshot), so the
-log tells us which presses actually reach an app.
+The probe showed the Focus Pen reports its buttons as Page Up / Page Down keys, which the app now handles.
 
 ## Getting the APK from a GitHub Release
 Create a release on GitHub (Releases, Draft a new release, pick or type a tag such as `v1.0`,
