@@ -33,6 +33,7 @@ class InkView @JvmOverloads constructor(
     var buttonMapper: ButtonMapper? = null
     var onButtonAction: ((ButtonAction) -> Unit)? = null
     val filter = InputFilter()
+    private val fingerLatch = FingerLatch(filter)
     var eraseMode: Boolean = false
     var eraserRadiusPx: Float = 14f
 
@@ -82,6 +83,7 @@ class InkView @JvmOverloads constructor(
     private var penPointerId = -1
     private var eraserPointerId = -1
     private var penDown = false
+    private var strokeErasing = false   // draw or erase, fixed when the pen goes down
     private var hoverPen = false
     private var lastPenSeen = 0L
     private var lastButtons = 0
@@ -162,9 +164,15 @@ class InkView @JvmOverloads constructor(
         if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
             cancelStroke()
             commitGesture()
+            fingerLatch.reset()
             penDown = false
             return true
         }
+        val lifting = if (ev.actionMasked == MotionEvent.ACTION_POINTER_UP) ev.actionIndex else -1
+        // The pen counts as down while any pen pointer is still on the glass after this event,
+        // so lifting the pen while a palm rests there cannot leave it stuck "down".
+        penDown = ev.actionMasked != MotionEvent.ACTION_UP && hasPenPointer(ev, lifting)
+
         var penIndex = -1
         for (i in 0 until ev.pointerCount) {
             if (isPenTool(ev.getToolType(i))) {
@@ -180,18 +188,37 @@ class InkView @JvmOverloads constructor(
             isPenEvent -> Source.PEN
             else -> Source.FINGER
         }
-        if (isPenEvent) {
-            lastPenSeen = SystemClock.uptimeMillis()
-            penDown = ev.actionMasked != MotionEvent.ACTION_UP
-            trackButtons(ev)
+
+        if (source == Source.FINGER) {
+            val navigate = fingerLatch.navigates(
+                isDown = ev.actionMasked == MotionEvent.ACTION_DOWN,
+                isUp = ev.actionMasked == MotionEvent.ACTION_UP,
+                penNear = penNear()
+            )
+            if (navigate) {
+                handleNavigate(ev)
+            } else if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                commitGesture()   // a pan or zoom the pen interrupted must still be applied
+            }
+            return true
         }
-        when (filter.accept(source, penNear())) {
-            Action.DRAW ->
-                if (eraseMode || source == Source.ERASER_END) handleErase(ev, penIndex) else handleDraw(ev, penIndex)
-            Action.NAVIGATE -> handleNavigate(ev)
-            Action.IGNORE -> Unit
+
+        lastPenSeen = SystemClock.uptimeMillis()
+        trackButtons(ev)
+        if (filter.accept(source, penNear()) != Action.DRAW) return true
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            commitGesture()   // ink must land where the pen is, not under a half-finished pan
+            strokeErasing = eraseMode || source == Source.ERASER_END
         }
+        if (strokeErasing) handleErase(ev, penIndex) else handleDraw(ev, penIndex)
         return true
+    }
+
+    private fun hasPenPointer(ev: MotionEvent, skipIndex: Int): Boolean {
+        for (i in 0 until ev.pointerCount) {
+            if (i != skipIndex && isPenTool(ev.getToolType(i))) return true
+        }
+        return false
     }
 
     private fun handleDraw(ev: MotionEvent, penIndex: Int) {
@@ -313,18 +340,22 @@ class InkView @JvmOverloads constructor(
         val c = bitmapCanvas ?: return
         val colors = colorsFor(theme)
         c.drawColor(colors.background)
+        visibleRect.set(0f, 0f, width.toFloat(), height.toFloat())
+        inverse.mapRect(visibleRect)
         c.save()
         c.concat(viewMatrix)
         drawPageLines(c, colors.line)
-        for (s in strokeList) drawStrokeInto(c, s)
+        for (s in strokeList) {
+            if (s.intersects(visibleRect.left, visibleRect.top, visibleRect.right, visibleRect.bottom)) {
+                drawStrokeInto(c, s)
+            }
+        }
         c.restore()
     }
 
-    /** Draws the visible part of the lined or grid page, in page coordinates. */
+    /** Draws the visible part of the lined or grid page, in page coordinates ([visibleRect] must be current). */
     private fun drawPageLines(c: Canvas, lineColor: Int) {
         if (pageStyle == PageStyle.BLANK) return
-        visibleRect.set(0f, 0f, width.toFloat(), height.toFloat())
-        inverse.mapRect(visibleRect)
         linePaint.color = lineColor
         linePaint.strokeWidth = LINE_PX / scaleOf(viewMatrix)
         for (y in horizontalLines(pageStyle, visibleRect.top, visibleRect.bottom, PAGE_SPACING)) {

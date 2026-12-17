@@ -24,4 +24,10 @@ class EraserHitTest {
         assertTrue(strokeHit(dot, 12f, 10f, 3f))
         assertFalse(strokeHit(dot, 30f, 30f, 3f))
     }
+
+    @Test
+    fun emptyStrokeIsNeverHit() = assertFalse(strokeHit(Stroke(0, 2f, emptyList()), 0f, 0f, 50f))
+
+    @Test
+    fun justOutsideBoundingBoxReachMisses() = assertFalse(strokeHit(line, 106.5f, 0f, 5f))
 }

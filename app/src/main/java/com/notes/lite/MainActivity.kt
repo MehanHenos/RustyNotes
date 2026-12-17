@@ -31,7 +31,7 @@ class MainActivity : Activity() {
     private val undo = UndoStack()
     private val mapper = ButtonMapper()
     private val repo by lazy { NoteRepository(File(filesDir, "notes")) }
-    private val autosaver = Autosaver(HandlerScheduler()) { saveCurrent() }
+    private val autosaver = Autosaver(HandlerScheduler(), onError = { onSaveFailed(it) }) { saveCurrent() }
     private lateinit var tools: ToolState
     private lateinit var settings: PenSettings
     private lateinit var root: LinearLayout
@@ -114,6 +114,10 @@ class MainActivity : Activity() {
         toolbar.pageStyle = note.pageStyle
         ink.strokes = note.strokes
         repo.markOpened(id)
+    }
+
+    private fun onSaveFailed(e: Exception) {
+        Toast.makeText(this, "Couldn't save your note (${e.message}). Will try again.", Toast.LENGTH_LONG).show()
     }
 
     private fun saveCurrent() {
